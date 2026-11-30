@@ -1,0 +1,155 @@
+# Contabo dev open-wearables deploy, built by Jenkins (contabo-open-wearables-pipeline,
+# TARGET=dev) directly on the dev-agent box (94.136.189.2), replacing the images
+# previously pulled from the now-deleted cureocity-dev-infra ECR repos (see
+# contabo-dev-environment memory). Local image tags match docker-compose.prod.yml
+# (the UAT equivalent) so both targets share one "Build images" Jenkins stage;
+# what differs here is Contabo-dev-only wiring: loopback-only ports (nginx on
+# this box proxies from 127.0.0.1, same as every other cdev-* service), and the
+# external `cdev` network so the app can reach cdev-postgres/redis by name.
+services:
+  app:
+    build:
+        context: ./backend
+        dockerfile: Dockerfile
+    container_name: backend__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/app.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+    ports:
+      - "127.0.0.1:${API_PORT:-6002}:8000"
+    depends_on:
+      redis:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - default
+      - cdev
+
+  celery-worker:
+    container_name: celery-worker__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/worker.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+    depends_on:
+      - redis
+      - app
+    restart: unless-stopped
+    networks:
+      - default
+      - cdev
+
+  celery-beat:
+    container_name: celery-beat__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/beat.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+    depends_on:
+      - redis
+      - app
+    restart: unless-stopped
+    networks:
+      - default
+      - cdev
+
+  flower:
+    container_name: flower__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/flower.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+    ports:
+      - "127.0.0.1:${FLOWER_PORT:-6003}:5555"
+    depends_on:
+      - redis
+      - app
+    restart: unless-stopped
+    networks:
+      - default
+      - cdev
+
+  redis:
+    container_name: redis__open-wearables
+    image: redis:8
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6004}:6379"
+    volumes:
+      - redis_data:/var/lib/redis/data
+    restart: unless-stopped
+    networks:
+      - default
+
+  svix-server:
+    container_name: svix-server__open-wearables
+    image: svix/svix-server:v1
+    entrypoint:
+      - sh
+      - -c
+      - |
+        : "$${SVIX_JWT_SECRET:=$$SECRET_KEY}"
+        export SVIX_JWT_SECRET
+        exec svix-server "$$@"
+      - --
+    command: ["--run-migrations"]
+    env_file:
+      - ./backend/config/.env
+    environment:
+      SVIX_QUEUE_TYPE: "redis"
+      SVIX_REDIS_DSN: "redis://redis__open-wearables:6379/1"
+      SVIX_CACHE_TYPE: "redis"
+    ports:
+      - "127.0.0.1:${SVIX_PORT:-6005}:8071"
+    depends_on:
+      redis:
+        condition: service_started
+      app:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "svix-server", "healthcheck", "http://localhost:8071"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - default
+      - cdev
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: frontend__open-wearables
+    image: open-wearables-frontend:dev
+    pull_policy: never
+    environment:
+      - VITE_API_URL=https://dev.open-wearable-backend.cureo.city
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-6006}:3000"
+    depends_on:
+      - app
+    restart: unless-stopped
+    networks:
+      - default
+
+volumes:
+  redis_data:
+
+networks:
+  cdev:
+    external: true
+    name: cdev
