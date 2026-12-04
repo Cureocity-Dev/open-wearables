@@ -7,6 +7,8 @@ services:
     image: open-wearables-platform:latest
     pull_policy: never
     command: scripts/start/app.sh
+    cpus: 0.02
+    mem_limit: 512m
     env_file:
       - ./backend/config/.env
     environment:
@@ -42,6 +44,8 @@ services:
     image: open-wearables-platform:latest
     pull_policy: never
     command: scripts/start/worker.sh
+    cpus: 0.015
+    mem_limit: 512m
     env_file:
       - ./backend/config/.env
     environment:
@@ -63,6 +67,8 @@ services:
     image: open-wearables-platform:latest
     pull_policy: never
     command: scripts/start/beat.sh
+    cpus: 0.01
+    mem_limit: 256m
     env_file:
       - ./backend/config/.env
     environment:
@@ -84,6 +90,8 @@ services:
     image: open-wearables-platform:latest
     pull_policy: never
     command: scripts/start/flower.sh
+    cpus: 0.01
+    mem_limit: 256m
     env_file:
       - ./backend/config/.env
     environment:
@@ -104,6 +112,8 @@ services:
   redis:
     container_name: redis__open-wearables
     image: redis:8
+    cpus: 0.01
+    mem_limit: 256m
     ports:
       - "6004:6379"
     volumes:
@@ -112,6 +122,8 @@ services:
   svix-server:
     container_name: svix-server__open-wearables
     image: svix/svix-server:v1
+    cpus: 0.015
+    mem_limit: 256m
     entrypoint:
       - sh
       - -c
@@ -149,6 +161,8 @@ services:
     container_name: frontend__open-wearables
     image: open-wearables-frontend:dev
     pull_policy: never
+    cpus: 0.01
+    mem_limit: 256m
     environment:
       - VITE_API_URL=https://uat.open-wearable-backend.cureo.city
     ports:
