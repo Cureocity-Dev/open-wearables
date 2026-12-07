@@ -44,8 +44,9 @@ services:
     image: open-wearables-platform:latest
     pull_policy: never
     command: scripts/start/worker.sh
-    cpus: 0.015
-    mem_limit: 512m
+    cpus: 0.5
+    mem_limit: 1024m
+    restart: unless-stopped
     env_file:
       - ./backend/config/.env
     environment:
@@ -90,8 +91,9 @@ services:
     image: open-wearables-platform:latest
     pull_policy: never
     command: scripts/start/flower.sh
-    cpus: 0.01
-    mem_limit: 256m
+    cpus: 0.25
+    mem_limit: 384m
+    restart: unless-stopped
     env_file:
       - ./backend/config/.env
     environment:
