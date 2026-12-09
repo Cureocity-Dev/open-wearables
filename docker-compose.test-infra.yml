@@ -1,0 +1,172 @@
+# cureocity-test-infra open-wearables deploy, dispatched by Jenkins
+# (new-open-wearables-pipeline) over AWS SSM Run Command, same transport the
+# contabo-open-wearables-pipeline's prod/SSM stage already uses -- there is
+# no Jenkins agent on this box either, so the pipeline runs this remotely.
+#
+# Differs from docker-compose.prod.yml/docker-compose.contabo-dev.yml: those
+# both point at an external Postgres (RDS or cdev-postgres). The RDS "dev"
+# tier (cureocity-dev-db, which had a test_open_wearables DB provisioned for
+# exactly this box back on 2026-11-23) was deleted in the 2026-11-30 AWS
+# dev-infra decommission, so there is no external dev-tier Postgres left to
+# point at, and using cureocity-db-prod for a test deploy would be
+# inappropriate. This file carries its own self-contained Postgres instead
+# (postgres__open-wearables), same pattern already used here for redis/svix.
+#
+# Loopback-only port bindings: cureocity-test-infra's Caddy is the only
+# public-facing layer (dev.open-wearable.cureo.city -> 6006,
+# dev.open-wearable-backend.cureo.city -> 6002), same convention as every
+# other container on this box.
+
+services:
+  app:
+    build:
+        context: ./backend
+        dockerfile: Dockerfile
+    container_name: backend__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/app.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+      - DB_HOST=postgres__open-wearables
+    ports:
+      - "127.0.0.1:${API_PORT:-6002}:8000"
+    depends_on:
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  celery-worker:
+    container_name: celery-worker__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/worker.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+      - DB_HOST=postgres__open-wearables
+    depends_on:
+      - redis
+      - app
+    restart: unless-stopped
+
+  celery-beat:
+    container_name: celery-beat__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/beat.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+      - DB_HOST=postgres__open-wearables
+    depends_on:
+      - redis
+      - app
+    restart: unless-stopped
+
+  flower:
+    container_name: flower__open-wearables
+    image: open-wearables-platform:latest
+    pull_policy: never
+    command: scripts/start/flower.sh
+    env_file:
+      - ./backend/config/.env
+    environment:
+      - REDIS_HOST=redis__open-wearables
+    ports:
+      - "127.0.0.1:${FLOWER_PORT:-6003}:5555"
+    depends_on:
+      - redis
+      - app
+    restart: unless-stopped
+
+  redis:
+    container_name: redis__open-wearables
+    image: redis:8
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6004}:6379"
+    volumes:
+      - redis_data:/var/lib/redis/data
+    restart: unless-stopped
+
+  postgres:
+    container_name: postgres__open-wearables
+    image: postgres:16
+    environment:
+      - POSTGRES_DB=open_wearables
+      - POSTGRES_USER=open_wearables
+      # Same value as backend/config/.env's DB_PASSWORD -- hardcoded, not
+      # ${DB_PASSWORD}, because compose's own variable interpolation reads a
+      # root-level .env, not backend/config/.env (env_file: only injects
+      # into the container's runtime environment, it isn't read by compose
+      # itself at YAML-parse time).
+      - POSTGRES_PASSWORD=pmFKVLdcgdWc0eZFKpi813EUrmqrqwzn
+    ports:
+      - "127.0.0.1:${DB_PORT:-6007}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U open_wearables -d open_wearables"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  svix-server:
+    container_name: svix-server__open-wearables
+    image: svix/svix-server:v1
+    entrypoint:
+      - sh
+      - -c
+      - |
+        : "$${SVIX_JWT_SECRET:=$$SECRET_KEY}"
+        export SVIX_JWT_SECRET
+        exec svix-server "$$@"
+      - --
+    command: ["--run-migrations"]
+    env_file:
+      - ./backend/config/.env
+    environment:
+      SVIX_QUEUE_TYPE: "redis"
+      SVIX_REDIS_DSN: "redis://redis__open-wearables:6379/1"
+      SVIX_CACHE_TYPE: "redis"
+    ports:
+      - "127.0.0.1:${SVIX_PORT:-6005}:8071"
+    depends_on:
+      redis:
+        condition: service_started
+      app:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "svix-server", "healthcheck", "http://localhost:8071"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: frontend__open-wearables
+    image: open-wearables-frontend:dev
+    pull_policy: never
+    environment:
+      - VITE_API_URL=https://dev.open-wearable-backend.cureo.city
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-6006}:3000"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  postgres_data:
