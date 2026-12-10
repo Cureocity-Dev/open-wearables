@@ -128,6 +128,26 @@ services:
       - |
         : "$${SVIX_JWT_SECRET:=$$SECRET_KEY}"
         export SVIX_JWT_SECRET
+        # svix-server reads SVIX_DB_DSN, not DB_HOST/DB_PORT/DB_USER/...
+        # (those are for the other open-wearables services via the shared
+        # env_file). Leaving SVIX_DB_DSN unset makes svix-server fall back
+        # to its own built-in default DSN, whose hostname its internal
+        # Rust DNS resolver cannot resolve against Docker's embedded DNS,
+        # even though the system resolver (getent) resolves the same name
+        # instantly -- that silently crash-looped this container.
+        #
+        # test-infra now stands in for contabo-dev (services + DNS moved
+        # here), so point SVIX_DB_DSN at contabo-dev's own existing svix
+        # database on cdev-postgres (94.136.189.2:5432) -- the same
+        # db/user contabo-dev's svix already uses, over the ufw rule
+        # already allowing this box's IP through.
+        export SVIX_DB_DSN="postgresql://svix_user:kojV914P9LQTtIn4yn1W@94.136.189.2:5432/svix"
+        # SVIX_REDIS_DSN's hostname could hit the exact same resolver
+        # problem -- pre-resolve it too so svix-server never has to.
+        redis_ip=$$(getent hosts redis__open-wearables 2>/dev/null | cut -d" " -f1)
+        if [ -n "$$redis_ip" ]; then
+          export SVIX_REDIS_DSN="redis://$$redis_ip:6379/1"
+        fi
         exec svix-server "$$@"
       - --
     command: ["--run-migrations"]
